@@ -1,0 +1,79 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import networkx as nx
+import random
+from collections import defaultdict
+
+random.seed(42)
+np.random.seed(42)
+
+df = pd.read_csv("insurance_claims.csv")
+df["incident_date"] = pd.to_datetime(df["incident_date"])
+df["fraud"] = (df["fraud_reported"] == "Y").astype(int)
+df["label"] = "P" + df["policy_number"].astype(str)
+
+print(f"Loaded {len(df)} claims | {df['fraud'].sum()} fraud")
+
+G = nx.Graph()
+rows = df.to_dict("records")
+
+city_groups = defaultdict(list)
+for i, r in enumerate(rows):
+    city_groups[r["incident_city"]].append(i)
+
+for city, indices in city_groups.items():
+    for ii in range(len(indices)):
+        for jj in range(ii + 1, len(indices)):
+            ri, rj = rows[indices[ii]], rows[indices[jj]]
+            if abs((ri["incident_date"] - rj["incident_date"]).days) > 14:
+                continue
+            if ri["auto_make"] != rj["auto_make"]:
+                continue
+            if ri["incident_type"] != rj["incident_type"]:
+                continue
+            G.add_edge(ri["label"], rj["label"])
+
+G.remove_nodes_from(list(nx.isolates(G)))
+print(f"Network: {G.number_of_nodes()} nodes | {G.number_of_edges()} edges")
+
+fraud_map = {r["label"]: r["fraud"] for r in rows}
+deg = dict(G.degree())
+max_d = max(deg.values()) if deg else 1
+colors = ["#ef4444" if fraud_map.get(n, 0) else "#38bdf8" for n in G.nodes()]
+sizes = [100 + 600 * (deg[n] / max_d) for n in G.nodes()]
+pos = nx.spring_layout(G, k=2.5, iterations=80, seed=42)
+
+fig, ax = plt.subplots(figsize=(16, 9))
+fig.patch.set_facecolor("#0a1628")
+ax.set_facecolor("#0a1628")
+
+nx.draw_networkx_edges(G, pos, ax=ax, alpha=0.15, edge_color="#475569")
+nx.draw_networkx_nodes(G, pos, ax=ax, node_color=colors, node_size=sizes,
+                       alpha=0.85, edgecolors="#1e293b", linewidths=0.5)
+
+top8 = sorted(deg, key=deg.get, reverse=True)[:8]
+nx.draw_networkx_labels(G, pos, {n: n for n in top8}, ax=ax,
+                        font_size=8, font_color="white", font_weight="bold")
+
+legend = [
+    mpatches.Patch(color="#ef4444", label="Fraud (Y)"),
+    mpatches.Patch(color="#38bdf8", label="Legitimate (N)")
+]
+ax.legend(handles=legend, loc="upper left", fontsize=11,
+          facecolor="#1e293b", edgecolor="#475569", labelcolor="white")
+
+ax.set_title("Social Network Analysis\n"
+             "Linked by: Accident Location, Date Proximity, Shared Providers",
+             fontsize=16, weight="bold", color="white", pad=15)
+ax.text(0.5, -0.02,
+        "Variables: Claim ID  Policyholder ID  Accident Date  "
+        "Accident Location  Claim Amount  Vehicle Type  Injury Type",
+        transform=ax.transAxes, ha="center", fontsize=9, color="#94a3b8")
+
+ax.axis("off")
+plt.tight_layout()
+plt.savefig("sna_slide.png", dpi=200, facecolor="#0a1628", bbox_inches="tight")
+print("Saved: sna_slide.png")
+plt.show()
